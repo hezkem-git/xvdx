@@ -157,3 +157,83 @@ def extract_title(text: str, rules: dict[str, Any]) -> str | None:
             return (match.groupdict().get("title") or match.group(1)).strip()
     return None
 
+
+def classify_themes(text: str, rules: dict[str, Any]) -> list[str]:
+    """Assign configured theme buckets based on keyword hits in the filename/topic."""
+    lowered = text.lower()
+    matched = [
+        name
+        for name, keywords in rules["themes"].items()
+        if keywords and any(keyword.lower() in lowered for keyword in keywords)
+    ]
+    return matched or ["其他资讯"]
+
+
+def analyze_file(path: Path, rules: dict[str, Any]) -> dict[str, Any]:
+    """Inspect one Markdown file and return its metadata plus warnings."""
+    warnings: list[str] = []
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise InventoryError(f"cannot read {path}: {exc}") from exc
+    encoding, has_bom = detect_encoding(raw)
+    line_ending = detect_line_ending(raw)
+    size = len(raw)
+    limits = rules["limits"]
+    if size < limits.get("min_file_bytes", 0):
+        warnings.append("file_smaller_than_minimum")
+    if size > limits["max_file_bytes"]:
+        warnings.append("file_exceeds_maximum")
+    if encoding == "unknown":
+        warnings.append("undecodable_encoding")
+    if has_bom:
+        warnings.append("utf8_bom_present")
+    if line_ending != rules.get("expected_line_ending"):
+        warnings.append("unexpected_line_ending")
+
+    try:
+        text = raw.decode("utf-8-sig") if encoding == "utf-8-sig" else raw.decode("gb18030", errors="replace")
+    except UnicodeDecodeError:
+        text = raw.decode("latin-1", errors="replace")
+
+    try:
+        meta = parse_filename(path.name, rules)
+    except InventoryError as exc:
+        warnings.append(str(exc))
+        meta = {
+            "prefix": path.stem,
+            "label": "",
+            "topic": path.stem,
+            "topic_signature": path.stem,
+            "source": "",
+            "year": None,
+            "year_valid": False,
+        }
+    if not meta["year_valid"]:
+        warnings.append("year_out_of_range_or_missing")
+    title = extract_title(text, rules)
+    if title is None:
+        warnings.append("missing_expected_title")
+    if (
+        meta["topic"]
+        and title
+        and meta["topic"] not in title
+        and "title_topic_mismatch" not in rules.get("informational_warnings", [])
+    ):
+        warnings.append("title_topic_mismatch")
+
+    return {
+        "name": path.name,
+        "bytes": size,
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "encoding": encoding,
+        "has_bom": has_bom,
+        "line_ending": line_ending,
+        "lines": len(text.splitlines()),
+        "title": title,
+        "themes": classify_themes(path.stem, rules),
+        "warnings": warnings,
+        **meta,
+    }
+
+
