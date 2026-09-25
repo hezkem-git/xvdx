@@ -237,3 +237,85 @@ def analyze_file(path: Path, rules: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def resolve_root(root: Path | None, rules: dict[str, Any]) -> Path:
+    """Resolve and validate the archive directory."""
+    candidate = root if root is not None else (REPO_ROOT / rules["content_root"]).resolve()
+    resolved = candidate.resolve()
+    if not resolved.is_dir():
+        raise InventoryError(f"content root is not a directory: {resolved}")
+    return resolved
+
+
+def build_inventory(root: Path | None = None, rules: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Build the full baseline inventory report."""
+    rules = rules or load_rules()
+    resolved = resolve_root(root, rules)
+    ext = rules["file_extension"]
+    paths = sorted(p for p in resolved.iterdir() if p.is_file() and p.name.endswith(ext))
+    records = [analyze_file(p, rules) for p in paths]
+
+    encodings = collections.Counter(r["encoding"] for r in records)
+    line_endings = collections.Counter(r["line_ending"] for r in records)
+    years = collections.Counter(str(r["year"]) if r["year"] is not None else "unknown" for r in records)
+    sources = collections.Counter(r["source"] for r in records if r["source"])
+    titles = collections.Counter(r["title"] for r in records if r["title"])
+    warnings = collections.Counter(w for r in records for w in r["warnings"])
+    themes = collections.Counter(t for r in records for t in r["themes"])
+    signatures = collections.Counter(r["topic_signature"] for r in records if r["topic_signature"])
+
+    duplicate_topics = [
+        {"signature": sig, "count": count}
+        for sig, count in signatures.most_common()
+        if count > 1
+    ]
+    keyword_counts = {
+        kw: sum(1 for r in records if kw.lower() in r["name"].lower())
+        for kw in rules.get("duplicate_keywords", [])
+    }
+    informational = set(rules.get("informational_warnings", []))
+    anomalies = [
+        {"name": r["name"], "warnings": r["warnings"]}
+        for r in records
+        if any(w not in informational for w in r["warnings"])
+    ]
+
+    return {
+        "schema_version": rules["version"],
+        "generated_at": dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).isoformat(timespec="seconds"),
+        "root": str(resolved),
+        "summary": {
+            "file_count": len(records),
+            "total_bytes": sum(r["bytes"] for r in records),
+            "unique_titles": len(titles),
+            "unique_sources": len(sources),
+            "unique_topic_signatures": len(signatures),
+            "duplicate_topic_groups": len(duplicate_topics),
+            "bom_files": sum(1 for r in records if r["has_bom"]),
+            "anomaly_count": len(anomalies),
+        },
+        "encodings": dict(encodings),
+        "line_endings": dict(line_endings),
+        "years": dict(sorted(years.items())),
+        "top_titles": [{"title": t, "count": c} for t, c in titles.most_common(10)],
+        "top_sources": [{"source": s, "count": c} for s, c in sources.most_common(20)],
+        "theme_counts": dict(themes),
+        "keyword_counts": dict(sorted(keyword_counts.items(), key=lambda kv: -kv[1])),
+        "warning_counts": dict(warnings),
+        "duplicate_topics": duplicate_topics[:50],
+        "anomalies": anomalies[:100],
+        "files": records,
+    }
+
+
+def render_summary(report: dict[str, Any]) -> str:
+    """Render a compact human-readable summary of the report."""
+    s = report["summary"]
+    lines = [
+        f"Baseline inventory: {s['file_count']} files, {s['total_bytes']} bytes",
+        f"Encodings: {report['encodings']} | Line endings: {report['line_endings']}",
+        f"Years: {report['years']}",
+        f"Unique titles: {s['unique_titles']} | Sources: {s['unique_sources']} | Topic signatures: {s['unique_topic_signatures']}",
+        f"Duplicate topic groups: {s['duplicate_topic_groups']} | BOM files: {s['bom_files']} | Anomalies: {s['anomaly_count']}",
+        f"Warnings: {report['warning_counts']}",
+    ]
+    return "\n".join(lines)
