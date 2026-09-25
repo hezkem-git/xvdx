@@ -1,0 +1,30 @@
+{
+  "version": "1.0.0",
+  "content_root": ".",
+  "file_extension": ".md",
+  "encoding": "utf-8-sig",
+  "expected_line_ending": "CRLF",
+  "filename": {
+    "separator": "--",
+    "year_regex": "^(?P<year>\\d{4})",
+    "year_min": 2025,
+    "year_max": 2027,
+    "label_delimiters": ["：", ":", "｜", "|"],
+    "max_label_chars": 16
+  },
+  "title_regex": "^\\s*<strong><h1>(?P<title>.*?)</h1></strong>\\s*$",
+  "limits": {
+    "max_file_bytes": 1048576,
+    "min_file_bytes": 16
+  },
+  "themes": {
+    "快3玩法与技巧": ["快3", "大小单双", "和值", "长龙", "走势", "倍投", "技巧", "计划", "玩法"],
+    "平台与入口": ["平台", "官网", "网站", "app", "下载", "登录", "入口", "大厅"],
+    "导师与带赚": ["导师", "带赚", "回本", "回血", "上岸", "计划群", "一对一"],
+    "资金与活动": ["存款", "首存", "返利", "赔率", "代理", "返佣", "提现", "充值"],
+    "合规与风险": ["合法", "骗局", "是真的吗", "正规", "资质", "风险"],
+    "其他资讯": []
+  },
+  "duplicate_keywords": ["快3", "大发", "大小单双", "和值", "导师", "计划", "平台", "走势", "代理", "官网", "app", "彩票"],
+  "informational_warnings": ["title_topic_mismatch"]
+}
