@@ -319,3 +319,80 @@ def render_summary(report: dict[str, Any]) -> str:
         f"Warnings: {report['warning_counts']}",
     ]
     return "\n".join(lines)
+
+
+def render_markdown(report: dict[str, Any]) -> str:
+    """Render the report as a Markdown document."""
+    s = report["summary"]
+    lines = [
+        "# Markdown 内容基线清单",
+        "",
+        f"生成时间：{report['generated_at']}  根目录：`{report['root']}`",
+        "",
+        "## 汇总",
+        "",
+        "| 指标 | 值 |",
+        "| --- | --- |",
+        f"| 文件数量 | {s['file_count']} |",
+        f"| 总字节数 | {s['total_bytes']} |",
+        f"| 编码分布 | {', '.join(f'{k}: {v}' for k, v in report['encodings'].items())} |",
+        f"| 换行符分布 | {', '.join(f'{k}: {v}' for k, v in report['line_endings'].items())} |",
+        f"| BOM 文件数 | {s['bom_files']} |",
+        f"| 唯一标题数 | {s['unique_titles']} |",
+        f"| 唯一来源数 | {s['unique_sources']} |",
+        f"| 重复主题组数 | {s['duplicate_topic_groups']} |",
+        f"| 异常文件数 | {s['anomaly_count']} |",
+        "",
+        "## 年份分布",
+        "",
+        "| 年份 | 文件数 |",
+        "| --- | --- |",
+    ]
+    lines += [f"| {k} | {v} |" for k, v in report["years"].items()]
+    lines += ["", "## 主题分布", "", "| 主题 | 文件数 |", "| --- | --- |"]
+    lines += [f"| {k} | {v} |" for k, v in report["theme_counts"].items()]
+    lines += ["", "## 重复主题（前 20 组）", "", "| 主题签名 | 文件数 |", "| --- | --- |"]
+    lines += [f"| {d['signature']} | {d['count']} |" for d in report["duplicate_topics"][:20]]
+    return "\n".join(lines) + "\n"
+
+
+def write_report(report: dict[str, Any], output: Path, fmt: str) -> None:
+    """Write the report in JSON or Markdown format."""
+    payload = json.dumps(report, ensure_ascii=False, indent=2) + "\n" if fmt == "json" else render_markdown(report)
+    try:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(payload, encoding="utf-8")
+    except OSError as exc:
+        raise InventoryError(f"cannot write report to {output}: {exc}") from exc
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Scan the Markdown archive and produce a baseline inventory.")
+    parser.add_argument("--root", type=Path, default=None, help="archive directory (default: config.content_root)")
+    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG, help="path to content_rules.json")
+    parser.add_argument("--output", type=Path, default=None, help="write full report to this file")
+    parser.add_argument("--format", choices=("json", "markdown"), default="json", help="output file format")
+    parser.add_argument("--strict", action="store_true", help="exit non-zero when anomalies are detected")
+    parser.add_argument("--quiet", action="store_true", help="suppress the console summary")
+    args = parser.parse_args(argv)
+
+    try:
+        rules = load_rules(args.config)
+        report = build_inventory(args.root, rules)
+        if args.output is not None:
+            write_report(report, args.output, args.format)
+    except InventoryError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    if not args.quiet:
+        print(render_summary(report))
+        if args.output is not None:
+            print(f"report written to {args.output}")
+    if args.strict and report["summary"]["anomaly_count"] > 0:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
