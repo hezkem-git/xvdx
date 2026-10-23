@@ -129,3 +129,40 @@ def build_record(
         "sha256": analysis["sha256"],
         "bytes": analysis["bytes"],
     }
+
+
+def build_manifest(records: list[dict[str, Any]], generated_at: str | None = None) -> dict[str, Any]:
+    """Assemble the manifest document from sorted records."""
+    ordered = sorted(records, key=lambda r: (r["year"], r["original_path"]))
+    ids = [r["id"] for r in ordered]
+    paths = [r["original_path"] for r in ordered]
+    destinations = [r["path"] for r in ordered]
+    if len(set(ids)) != len(ids):
+        raise MigrationError("duplicate stable ID detected in manifest")
+    if len(set(paths)) != len(paths):
+        raise MigrationError("duplicate original_path detected in manifest")
+    if len(set(destinations)) != len(destinations):
+        raise MigrationError("duplicate destination path detected in manifest")
+    for record in ordered:
+        if record["status"] not in ("migrated", "pending", "quarantined"):
+            raise MigrationError(f"invalid status: {record['status']}")
+    return {
+        "schema_version": "2.0.0",
+        "generated_at": generated_at
+        or dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).isoformat(timespec="seconds"),
+        "summary": {
+            "total": len(ordered),
+            "by_year": {
+                str(year): sum(1 for r in ordered if r["year"] == year) for year in SUPPORTED_YEARS
+            },
+            "by_status": {
+                status: sum(1 for r in ordered if r["status"] == status)
+                for status in ("migrated", "pending", "quarantined")
+            },
+        },
+        "entries": ordered,
+    }
+
+
+def validate_manifest(manifest: dict[str, Any], root: Path = REPO_ROOT) -> list[str]:
+    """Validate manifest structure and verify migrated files exist with exact bytes.
