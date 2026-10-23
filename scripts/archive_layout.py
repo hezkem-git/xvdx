@@ -81,3 +81,51 @@ def stable_id(original_path: str) -> str:
     return f"{slug}-{digest}"
 
 
+def is_migration_candidate(path: Path, root: Path = REPO_ROOT) -> bool:
+    """True for root-level Markdown content files (excluding project docs)."""
+    return (
+        path.is_file()
+        and path.parent.resolve() == root.resolve()
+        and path.suffix.lower() == ".md"
+        and path.name not in EXCLUDED_ROOT_MD
+    )
+
+
+def extract_source(name: str, rules: dict[str, Any] | None = None) -> str:
+    """Extract the publication/source field from `<topic>--<source>.md`."""
+    rules = rules or load_rules()
+    sep = rules["filename"]["separator"]
+    stem = Path(name).stem
+    if sep in stem:
+        source = stem.rsplit(sep, 1)[1].strip()
+        if source:
+            return source
+    return "未标注来源"
+
+
+def build_record(
+    path: Path,
+    rules: dict[str, Any] | None = None,
+    root: Path = REPO_ROOT,
+    original_path: str | None = None,
+) -> dict[str, Any]:
+    """Build one manifest entry from a root or archived file without modifying it."""
+    rules = rules or load_rules()
+    if not path.is_file() or path.suffix.lower() != ".md":
+        raise MigrationError(f"not a Markdown file: {path}")
+    original_path = original_path or path.name
+    year = classify_year(original_path, rules)
+    analysis = analyze_file(path, rules)
+    title = analysis["title"] or Path(original_path).stem
+    destination_name = original_path if "/" not in original_path else path.name
+    return {
+        "id": stable_id(original_path),
+        "original_path": original_path,
+        "path": archive_relative_path(year, destination_name),
+        "year": year,
+        "title": title,
+        "source": analysis["source"] or extract_source(original_path, rules),
+        "status": "migrated",
+        "sha256": analysis["sha256"],
+        "bytes": analysis["bytes"],
+    }
