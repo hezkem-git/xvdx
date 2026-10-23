@@ -43,3 +43,41 @@ def archive_relative_path(year: int, filename: str) -> str:
     if "/" in filename or "\\" in filename or filename in (".", ".."):
         raise MigrationError(f"unsafe filename: {filename}")
     return f"content/archive/{year}/{filename}"
+
+
+def classify_year(name: str, rules: dict[str, Any] | None = None) -> int:
+    """Determine the archive year bucket from a filename.
+
+    Validated years in `rules.filename.year_min..year_max` are used verbatim.
+    Known typo years (e.g. 2926) are normalized to their intended year; files
+    without a usable year token fall back to 2026 without altering the filename.
+    """
+    rules = rules or load_rules()
+    fn = rules["filename"]
+    year_min, year_max = int(fn["year_min"]), int(fn["year_max"])
+    match = YEAR_TOKEN_RE.match(name)
+    if not match:
+        return max(SUPPORTED_YEARS)
+    year = int(match.group("year"))
+    if year in TYPO_YEAR_CORRECTIONS:
+        return TYPO_YEAR_CORRECTIONS[year]
+    if year_min <= year <= year_max:
+        return year
+    return max(SUPPORTED_YEARS)
+
+
+def stable_id(original_path: str) -> str:
+    """Derive a stable, immutable identifier from the original relative path.
+
+    Because later milestones may annotate or transform file bodies, the ID is
+    intentionally independent of file content. The hash disambiguates filenames
+    that normalize to the same ASCII slug.
+    """
+    if not original_path:
+        raise MigrationError("stable_id requires a non-empty original_path")
+    stem = Path(original_path).stem
+    slug = ID_SAFE_RE.sub("-", stem.lower()).strip("-")[:48].strip("-") or "document"
+    digest = hashlib.sha256(f"{ID_NAMESPACE}:{original_path}".encode("utf-8")).hexdigest()[:12]
+    return f"{slug}-{digest}"
+
+
