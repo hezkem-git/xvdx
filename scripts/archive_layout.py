@@ -166,3 +166,52 @@ def build_manifest(records: list[dict[str, Any]], generated_at: str | None = Non
 
 def validate_manifest(manifest: dict[str, Any], root: Path = REPO_ROOT) -> list[str]:
     """Validate manifest structure and verify migrated files exist with exact bytes.
+
+    Returns a list of human-readable problems (empty when valid).
+    """
+    problems: list[str] = []
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("entries"), list):
+        return ["manifest must be an object containing an 'entries' array"]
+    seen_ids: set[str] = set()
+    seen_originals: set[str] = set()
+    seen_paths: set[str] = set()
+    required = ("id", "original_path", "path", "year", "title", "source", "status", "sha256", "bytes")
+    for index, entry in enumerate(manifest["entries"]):
+        label = f"entry[{index}]"
+        if not isinstance(entry, dict):
+            problems.append(f"{label}: expected object")
+            continue
+        for key in required:
+            if key not in entry or entry[key] in (None, ""):
+                problems.append(f"{label}: missing required field '{key}'")
+        if any(problem.startswith(label) for problem in problems[-len(required) :]):
+            continue
+        if entry["id"] in seen_ids:
+            problems.append(f"{label}: duplicate id {entry['id']}")
+        seen_ids.add(entry["id"])
+        if entry["original_path"] in seen_originals:
+            problems.append(f"{label}: duplicate original_path {entry['original_path']}")
+        seen_originals.add(entry["original_path"])
+        if entry["path"] in seen_paths:
+            problems.append(f"{label}: duplicate destination path {entry['path']}")
+        seen_paths.add(entry["path"])
+        if entry["year"] not in SUPPORTED_YEARS:
+            problems.append(f"{label}: unsupported year {entry['year']}")
+        if entry["status"] not in ("migrated", "pending", "quarantined"):
+            problems.append(f"{label}: invalid status {entry['status']}")
+        if entry["status"] != "migrated":
+            continue
+        expected_rel = archive_relative_path(entry["year"], Path(entry["original_path"]).name)
+        if entry["path"] != expected_rel:
+            problems.append(f"{label}: path {entry['path']} does not match expected {expected_rel}")
+        target = root / entry["path"]
+        if not target.is_file():
+            problems.append(f"{label}: missing migrated file {entry['path']}")
+            continue
+        raw = target.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        if digest != entry["sha256"] or len(raw) != entry["bytes"]:
+            problems.append(f"{label}: content checksum mismatch for {entry['path']}")
+        if stable_id(entry["original_path"]) != entry["id"]:
+            problems.append(f"{label}: stable ID does not match original_path")
+    return problems
