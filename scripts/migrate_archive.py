@@ -91,3 +91,40 @@ def migrate(root: Path = REPO_ROOT, rules: dict[str, Any] | None = None, dry_run
     manifest_path = content_dir / "manifest.json"
     existing = load_existing_manifest(manifest_path)
     prior_by_path = {e["path"]: e for e in (existing or {}).get("entries", []) if isinstance(e, dict) and "path" in e}
+
+    records: list[dict[str, Any]] = collect_existing_records(root, rules, prior_by_path)
+    root_files = sorted(p for p in root.iterdir() if is_migration_candidate(p, root))
+    moved = 0
+    for path in root_files:
+        record = build_record(path, rules, root=root)
+        destination = root / record["path"]
+        if destination.exists():
+            raise MigrationError(
+                f"destination already exists for root file {path.name}: {record['path']}"
+            )
+        if not dry_run:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(path, destination)
+        moved += 1
+        records.append(record)
+
+    manifest = build_manifest(
+        records,
+        generated_at=dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).isoformat(timespec="seconds"),
+    )
+    if not dry_run:
+        write_manifest(manifest, manifest_path)
+        problems = validate_manifest(manifest, root)
+        if problems:
+            raise MigrationError("manifest validation failed: " + "; ".join(problems[:5]))
+    return {"manifest": manifest, "moved": moved, "dry_run": dry_run}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Migrate root Markdown files into content/archive/<year>/.")
+    parser.add_argument("--root", type=Path, default=REPO_ROOT, help="repository root")
+    parser.add_argument("--config", type=Path, default=None, help="path to content_rules.json")
+    parser.add_argument("--dry-run", action="store_true", help="compute manifest without moving files")
+    parser.add_argument("--check", action="store_true", help="only validate existing manifest and archived files")
+    parser.add_argument("--quiet", action="store_true", help="suppress console summary")
+    args = parser.parse_args(argv)
