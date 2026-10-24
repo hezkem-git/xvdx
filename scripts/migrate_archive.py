@@ -128,3 +128,36 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="only validate existing manifest and archived files")
     parser.add_argument("--quiet", action="store_true", help="suppress console summary")
     args = parser.parse_args(argv)
+
+    try:
+        rules = load_rules(args.config) if args.config else load_rules()
+        if args.check:
+            manifest = load_existing_manifest(args.root / "content" / "manifest.json")
+            if manifest is None:
+                raise MigrationError("manifest not found; run migration first")
+            problems = validate_manifest(manifest, args.root)
+            if problems:
+                for problem in problems[:20]:
+                    print(f"error: {problem}", file=sys.stderr)
+                return 1
+            if not args.quiet:
+                print(f"manifest OK: {len(manifest['entries'])} entries verified")
+            return 0
+        result = migrate(args.root, rules, dry_run=args.dry_run)
+    except (InventoryError, MigrationError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    if not args.quiet:
+        summary = result["manifest"]["summary"]
+        verb = "would move" if result["dry_run"] else "moved"
+        print(
+            f"{verb} {result['moved']} root Markdown files; "
+            f"manifest total {summary['total']} "
+            f"(2025: {summary['by_year']['2025']}, 2026: {summary['by_year']['2026']})"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
