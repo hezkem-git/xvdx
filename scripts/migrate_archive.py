@@ -30,3 +30,29 @@ from archive_layout import (
 from inventory import InventoryError, load_rules
 
 
+def manifest_text(manifest: dict[str, Any]) -> str:
+    """Serialize the manifest with stable key order and UTF-8 text."""
+    return json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
+
+
+def write_manifest(manifest: dict[str, Any], path: Path = MANIFEST_PATH) -> None:
+    """Write content/manifest.json atomically."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(manifest_text(manifest), encoding="utf-8", newline="\n")
+        os.replace(tmp, path)
+    except OSError as exc:
+        raise MigrationError(f"cannot write manifest {path}: {exc}") from exc
+
+
+def load_existing_manifest(path: Path = MANIFEST_PATH) -> dict[str, Any] | None:
+    """Load an existing manifest, returning None when absent."""
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise MigrationError(f"cannot parse manifest {path}: {exc}") from exc
+
+
