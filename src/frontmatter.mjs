@@ -36,3 +36,34 @@ export function quoteYaml(value) {
  * @param {string} content
  * @returns {{ frontmatter: string | null, body: string, prefix: string }}
  */
+export function splitFrontmatter(content) {
+  if (typeof content !== 'string') {
+    throw new TypeError('Document content must be a string');
+  }
+  const withoutBom = content.replace(/^\uFEFF/, '');
+  const lines = withoutBom.split(/\r?\n/);
+  if (lines[0]?.trim() !== '---') {
+    return { frontmatter: null, body: withoutBom, prefix: '' };
+  }
+  const prefix = content.slice(0, content.length - withoutBom.length);
+  for (let i = 1; i < lines.length; i += 1) {
+    if (lines[i].trim() === '---') {
+      const frontmatter = lines.slice(1, i).join('\n');
+      const bodyLines = lines.slice(i + 1);
+      // Preserve the trailing newline of the original document, if any.
+      const hadTrailingNewline = /\r?\n$/.test(withoutBom);
+      let body = bodyLines.join('\n');
+      if (hadTrailingNewline && body.length > 0 && !body.endsWith('\n')) {
+        body += '\n';
+      }
+      return { frontmatter, body, prefix };
+    }
+  }
+  throw new FrontmatterError('UNCLOSED_FRONTMATTER', 'Document starts with "---" but has no closing delimiter');
+}
+
+/**
+ * Minimal YAML frontmatter map parser (flat `key: value` pairs only).
+ * @param {string} frontmatter
+ * @returns {Record<string, string | boolean | string[]>}
+ */
