@@ -1,0 +1,15 @@
+{
+  "name": "xvdx-archive-normalizer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Normalize archived Chinese markdown documents with unified YAML frontmatter, deterministic IDs and risk review flags.",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "test": "node --test",
+    "normalize": "node src/cli.mjs",
+    "check": "node src/cli.mjs --check"
+  }
+}
