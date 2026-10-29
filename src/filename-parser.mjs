@@ -64,3 +64,36 @@ function findRightmost(text, pattern) {
   }
   return last;
 }
+
+/**
+ * @param {string} text
+ * @returns {string}
+ */
+function cleanSegment(text) {
+  return text.replace(LEADING_NOISE, '').replace(TRAILING_NOISE, '').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Build a stable, filesystem/YAML-safe document identifier from the year and stem.
+ * @param {number} year
+ * @param {string} stem
+ * @returns {string}
+ */
+export function createDocumentId(year, stem) {
+  const digest = createHash('sha256').update(stem.normalize('NFC'), 'utf8').digest('hex').slice(0, 12);
+  return `doc-${year}-${digest}`;
+}
+
+/**
+ * Parse a Chinese archive filename into year, title, source and a deterministic id.
+ *
+ * Expected shape: `<year>[separator]<title><delimiter><source>.md`, where the
+ * delimiter between title and source is (in priority order) a run of two or
+ * more hyphens/dashes (`--`, `---`, `——`), a full-width/ASCII vertical bar
+ * (`｜`, `|`), or a Chinese/ASCII colon (`：`, `:`). Chinese colons and
+ * vertical bars inside the title are preserved when a higher-priority
+ * delimiter is present.
+ *
+ * @param {string} filename Basename of a markdown file (no directory path).
+ * @returns {ParsedFilename}
+ */
