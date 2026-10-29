@@ -30,3 +30,37 @@ export const YEAR_MIN = 1900;
 export const YEAR_MAX = 2100;
 
 /** Delimiter priority: double hyphen/dash runs, full-width or ASCII vertical bar, colon. */
+const DELIMITER_PATTERNS = [
+  { name: 'double-hyphen', pattern: /[-—–]{2,}/g },
+  { name: 'vertical-bar', pattern: /[｜|]/g },
+  { name: 'colon', pattern: /[：:]/g },
+];
+
+const LEADING_NOISE = /^[\s\-—–｜|:：_]+/;
+const TRAILING_NOISE = /[\s\-—–｜|:：_]+$/;
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+/**
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function isMarkdownFilename(value) {
+  return typeof value === 'string' && /\.md$/i.test(value) && !/[\\/]/.test(value);
+}
+
+/**
+ * Find the rightmost match of a global regular expression.
+ * @param {string} text
+ * @param {RegExp} pattern
+ * @returns {RegExpExecArray | null}
+ */
+function findRightmost(text, pattern) {
+  const re = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`);
+  let last = null;
+  let match;
+  while ((match = re.exec(text)) !== null) {
+    last = match;
+    if (match[0].length === 0) re.lastIndex += 1;
+  }
+  return last;
+}
