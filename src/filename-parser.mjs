@@ -97,3 +97,65 @@ export function createDocumentId(year, stem) {
  * @param {string} filename Basename of a markdown file (no directory path).
  * @returns {ParsedFilename}
  */
+export function parseMarkdownFilename(filename) {
+  if (typeof filename !== 'string' || filename.length === 0) {
+    throw new FilenameParseError('INVALID_INPUT', 'Filename must be a non-empty string', String(filename));
+  }
+  if (/[\\/]/.test(filename)) {
+    throw new FilenameParseError('PATH_SEPARATOR', 'Filename must not contain path separators', filename);
+  }
+  if (CONTROL_CHARS.test(filename)) {
+    throw new FilenameParseError('CONTROL_CHARS', 'Filename must not contain control characters', filename);
+  }
+  if (!/\.md$/i.test(filename)) {
+    throw new FilenameParseError('INVALID_EXTENSION', 'Only .md files are supported', filename);
+  }
+
+  const stem = filename.slice(0, -3);
+  const yearMatch = /^(\d{4})(?=$|[^0-9])/.exec(stem);
+  if (!yearMatch) {
+    throw new FilenameParseError('MISSING_YEAR', 'Filename must start with a four-digit year', filename);
+  }
+  const year = Number(yearMatch[1]);
+  if (year < YEAR_MIN || year > YEAR_MAX) {
+    throw new FilenameParseError('INVALID_YEAR', `Year must be between ${YEAR_MIN} and ${YEAR_MAX}`, filename);
+  }
+
+  // Remove the leading year (and any gap/separator right after it) before
+  // looking for the title/source delimiter.
+  const body = stem.slice(yearMatch[0].length).replace(LEADING_NOISE, '');
+  if (body.length === 0) {
+    throw new FilenameParseError('EMPTY_TITLE', 'Filename contains no title', filename);
+  }
+
+  let split = null;
+  for (const { name, pattern } of DELIMITER_PATTERNS) {
+    const rightmost = findRightmost(body, pattern);
+    if (rightmost) {
+      split = { delimiter: name, index: rightmost.index, length: rightmost[0].length };
+      break;
+    }
+  }
+  if (!split) {
+    throw new FilenameParseError('MISSING_DELIMITER', 'Filename has no title/source delimiter', filename);
+  }
+
+  const title = cleanSegment(body.slice(0, split.index));
+  const source = cleanSegment(body.slice(split.index + split.length));
+  if (!title) {
+    throw new FilenameParseError('EMPTY_TITLE', 'Parsed title is empty', filename);
+  }
+  if (!source) {
+    throw new FilenameParseError('EMPTY_SOURCE', 'Parsed source is empty', filename);
+  }
+
+  return {
+    filename,
+    stem,
+    year,
+    title,
+    source,
+    delimiter: split.delimiter,
+    id: createDocumentId(year, stem),
+  };
+}
