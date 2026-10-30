@@ -101,3 +101,30 @@ export function parseFrontmatter(frontmatter) {
  * @param {string} [params.status='archived']
  * @returns {{ metadata: Record<string, unknown>, text: string }}
  */
+export function buildFrontmatter({ filename, body, status = 'archived' }) {
+  const parsed = parseMarkdownFilename(filename);
+  const risk = assessRisk(`${parsed.title}\n${body}`);
+  const metadata = {
+    id: parsed.id,
+    year: parsed.year,
+    title: parsed.title,
+    source: parsed.source,
+    status,
+    risk_flags: risk.risk_flags,
+    review_required: risk.review_required,
+  };
+
+  const lines = [
+    FRONTMATTER_START.trimEnd(),
+    `id: ${quoteYaml(metadata.id)}`,
+    `year: ${metadata.year}`,
+    `title: ${quoteYaml(metadata.title)}`,
+    `source: ${quoteYaml(metadata.source)}`,
+    `status: ${quoteYaml(metadata.status)}`,
+    `risk_flags: [${metadata.risk_flags.map(quoteYaml).join(', ')}]`,
+    `review_required: ${metadata.review_required}`,
+    FRONTMATTER_END.trimEnd(),
+    '',
+  ];
+  return { metadata, text: lines.join('\n') };
+}
