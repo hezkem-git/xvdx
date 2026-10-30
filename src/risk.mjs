@@ -62,3 +62,15 @@ export function assessRisk(text) {
     review_required: flags.length > 0,
   };
 }
+
+/**
+ * Convenience check for the mandatory review keywords.
+ * @param {string} text
+ * @returns {boolean}
+ */
+export function hasReviewKeyword(text) {
+  if (typeof text !== 'string') {
+    throw new TypeError('Keyword check expects a string');
+  }
+  return REVIEW_KEYWORDS.some((keyword) => text.includes(keyword));
+}
