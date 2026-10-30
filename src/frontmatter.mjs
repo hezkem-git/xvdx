@@ -67,3 +67,37 @@ export function splitFrontmatter(content) {
  * @param {string} frontmatter
  * @returns {Record<string, string | boolean | string[]>}
  */
+export function parseFrontmatter(frontmatter) {
+  const result = {};
+  for (const rawLine of frontmatter.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const match = /^([A-Za-z_][A-Za-z0-9_]*):\s*(.*)$/.exec(line);
+    if (!match) {
+      throw new FrontmatterError('INVALID_YAML_LINE', `Unsupported frontmatter line: ${line}`);
+    }
+    const [, key, rawValue] = match;
+    const value = rawValue.trim();
+    if (value === 'true') result[key] = true;
+    else if (value === 'false') result[key] = false;
+    else if (value.startsWith('[') && value.endsWith(']')) {
+      const inner = value.slice(1, -1).trim();
+      result[key] = inner
+        ? inner.split(',').map((item) => item.trim().replace(/^["']|["']$/g, '')).filter(Boolean)
+        : [];
+    } else {
+      result[key] = value.replace(/^["']|["']$/g, '');
+    }
+  }
+  return result;
+}
+
+/**
+ * Build a canonical frontmatter block for a document.
+ *
+ * @param {Object} params
+ * @param {string} params.filename
+ * @param {string} params.body
+ * @param {string} [params.status='archived']
+ * @returns {{ metadata: Record<string, unknown>, text: string }}
+ */
