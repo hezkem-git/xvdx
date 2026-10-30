@@ -128,3 +128,42 @@ export function buildFrontmatter({ filename, body, status = 'archived' }) {
   ];
   return { metadata, text: lines.join('\n') };
 }
+
+/**
+ * Normalize a Markdown document by replacing any existing frontmatter with a
+ * canonical block derived from its filename and body.
+ *
+ * @param {Object} params
+ * @param {string} params.filename
+ * @param {string} params.content
+ * @param {string} [params.status='archived']
+ * @returns {{ metadata: Record<string, unknown>, content: string, changed: boolean }}
+ */
+export function normalizeDocument({ filename, content, status = 'archived' }) {
+  const { frontmatter, body, prefix } = splitFrontmatter(content);
+  const { metadata, text } = buildFrontmatter({ filename, body, status });
+  const normalized = prefix + text + body.replace(/^\n+/, '');
+  return {
+    metadata,
+    content: normalized,
+    changed: normalized !== content,
+  };
+}
+
+/**
+ * Check whether a document already has canonical frontmatter.
+ *
+ * @param {string} content
+ * @returns {boolean}
+ */
+export function hasCanonicalFrontmatter(content) {
+  try {
+    const { frontmatter } = splitFrontmatter(content);
+    if (frontmatter === null) return false;
+    const meta = parseFrontmatter(frontmatter);
+    const required = ['id', 'year', 'title', 'source', 'status', 'review_required'];
+    return required.every((key) => Object.hasOwn(meta, key)) && Array.isArray(meta.risk_flags);
+  } catch {
+    return false;
+  }
+}
