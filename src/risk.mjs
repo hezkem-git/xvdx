@@ -35,3 +35,13 @@ export const RISK_RULES = [
     pattern: /快\s*3|大小单双|大小與双单|和值|倍投|购彩|投注|赔率|彩票平台|返水/gi,
   },
 ];
+
+/** Keywords that explicitly require review per the archive policy. */
+export const REVIEW_KEYWORDS = ['必中', '稳赚', '带赚'];
+
+/**
+ * Assess a document's text for high-risk promotional claims.
+ *
+ * @param {string} text Document title and/or body text.
+ * @returns {RiskAssessment}
+ */
