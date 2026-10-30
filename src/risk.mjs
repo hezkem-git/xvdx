@@ -45,3 +45,20 @@ export const REVIEW_KEYWORDS = ['必中', '稳赚', '带赚'];
  * @param {string} text Document title and/or body text.
  * @returns {RiskAssessment}
  */
+export function assessRisk(text) {
+  if (typeof text !== 'string') {
+    throw new TypeError('Risk assessment expects a string');
+  }
+  const normalized = text.normalize('NFC');
+  const flags = [];
+  for (const rule of RISK_RULES) {
+    rule.pattern.lastIndex = 0;
+    if (rule.pattern.test(normalized)) {
+      flags.push(rule.flag);
+    }
+  }
+  return {
+    risk_flags: flags,
+    review_required: flags.length > 0,
+  };
+}
