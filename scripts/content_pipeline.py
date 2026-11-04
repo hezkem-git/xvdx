@@ -350,3 +350,179 @@ def split_frontmatter(text: str, relative_path: str) -> tuple[dict[str, Any] | N
     return meta, body, closing + 2, has_bom
 
 
+def validate_frontmatter(
+    meta: dict[str, Any] | None,
+    relative_path: str,
+    source_line: int,
+    catalog: dict[str, Any],
+) -> list[Diagnostic]:
+    """Validate presence, required fields and field types."""
+    diags: list[Diagnostic] = []
+    if meta is None:
+        return [make_diagnostic(catalog, "E004", SourceLocation(relative_path, 1))]
+    for key in FRONTMATTER_REQUIRED:
+        if key not in meta or meta[key] in (None, ""):
+            diags.append(
+                make_diagnostic(
+                    catalog,
+                    "E007",
+                    SourceLocation(relative_path, source_line, field=key),
+                    f"缺少必填字段 '{key}'",
+                )
+            )
+    year = meta.get("year")
+    if year is not None and not (isinstance(year, int) and 1900 <= year <= 2100):
+        diags.append(
+            make_diagnostic(
+                catalog,
+                "E008",
+                SourceLocation(relative_path, source_line, field="year"),
+                f"year 应为 1900-2100 的整数，实际为 {year!r}",
+            )
+        )
+    status = meta.get("status")
+    if status is not None and status not in ALLOWED_STATUS:
+        diags.append(
+            make_diagnostic(
+                catalog,
+                "E008",
+                SourceLocation(relative_path, source_line, field="status"),
+                f"status 应为 {sorted(ALLOWED_STATUS)} 之一，实际为 {status!r}",
+            )
+        )
+    review = meta.get("review_required")
+    if review is not None and not isinstance(review, bool):
+        diags.append(
+            make_diagnostic(
+                catalog,
+                "E008",
+                SourceLocation(relative_path, source_line, field="review_required"),
+                f"review_required 应为布尔值，实际为 {review!r}",
+            )
+        )
+    flags = meta.get("risk_flags")
+    if flags is not None and not (isinstance(flags, list) and all(isinstance(x, str) for x in flags)):
+        diags.append(
+            make_diagnostic(
+                catalog,
+                "E008",
+                SourceLocation(relative_path, source_line, field="risk_flags"),
+                "risk_flags 应为字符串数组",
+            )
+        )
+    return diags
+
+
+def extract_headings(body: str, body_line_offset: int, relative_path: str, catalog: dict[str, Any]) -> tuple[list[Heading], list[Diagnostic]]:
+    """Extract ATX headings, compute unique slugs and report level skips."""
+    lines = body.split("\n")
+    fence_mask = strip_fences(lines)
+    slugs: dict[str, int] = {}
+    headings: list[Heading] = []
+    diags: list[Diagnostic] = []
+    previous_level = 0
+    for idx, line in enumerate(lines):
+        if fence_mask[idx]:
+            continue
+        match = ATX_HEADING_RE.match(line)
+        if not match:
+            continue
+        level = len(match.group("hashes"))
+        text = INLINE_CODE_RE.sub("", match.group("text")).strip()
+        # Strip inline markdown links to plain label text.
+        text = MARKDOWN_LINK_RE.sub(lambda m: m.group("label"), text).strip()
+        text = HTML_TAG_RE.sub("", text).strip()
+        if not text:
+            continue
+        line_no = body_line_offset + idx
+        if previous_level and level > previous_level + 1:
+            diags.append(
+                make_diagnostic(
+                    catalog,
+                    "W001",
+                    SourceLocation(relative_path, line_no),
+                    f"标题级别从 H{previous_level} 跳至 H{level}",
+                )
+            )
+        previous_level = level
+        base = slugify(text)
+        count = slugs.get(base, 0) + 1
+        slugs[base] = count
+        slug = base if count == 1 else f"{base}-{count}"
+        if count > 1:
+            diags.append(
+                make_diagnostic(
+                    catalog,
+                    "W002",
+                    SourceLocation(relative_path, line_no),
+                    f"重复标题锚点 '{base}'，生成 '{slug}'",
+                )
+            )
+        headings.append(Heading(level, text, slug, line_no))
+    return headings, diags
+
+
+def extract_references(body: str, body_line_offset: int, relative_path: str) -> list[Reference]:
+    """Extract wiki links, inline Markdown links and reference-style definitions."""
+    lines = body.split("\n")
+    fence_mask = strip_fences(lines)
+    refs: list[Reference] = []
+    definitions: dict[str, tuple[str, int]] = {}
+    for idx, line in enumerate(lines):
+        if fence_mask[idx]:
+            continue
+        line_no = body_line_offset + idx
+        for match in REFERENCE_DEF_RE.finditer(line):
+            definitions[match.group("name").strip().lower()] = (
+                match.group("url").strip().strip("<>"),
+                line_no,
+            )
+        for match in WIKI_LINK_RE.finditer(line):
+            target = match.group("target").strip()
+            refs.append(
+                Reference(
+                    raw=match.group(0),
+                    kind="wiki",
+                    target=target,
+                    label=(match.group("label") or target).strip(),
+                    line=line_no,
+                    column=match.start() + 1,
+                )
+            )
+        for match in MARKDOWN_LINK_RE.finditer(line):
+            url = match.group("url").strip().strip("<>")
+            refs.append(
+                Reference(
+                    raw=match.group(0),
+                    kind="markdown",
+                    target=url,
+                    label=match.group("label").strip(),
+                    line=line_no,
+                    column=match.start() + 1,
+                )
+            )
+    used_labels: set[str] = set()
+    for ref in refs:
+        if ref.kind == "markdown" and re.fullmatch(r"\[[^\]]+\]", ref.target):
+            used_labels.add(ref.target[1:-1].strip().lower())
+    for name, (url, line_no) in sorted(definitions.items()):
+        if name not in used_labels:
+            continue
+        refs.append(
+            Reference(
+                raw=f"[{name}]: {url}",
+                kind="reference",
+                target=url,
+                label=name,
+                line=line_no,
+                column=1,
+            )
+        )
+    refs.sort(key=lambda r: (r.line, r.column, r.kind))
+    return refs
+
+
+def is_external_url(target: str) -> bool:
+    return bool(re.match(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)", target))
+
+
