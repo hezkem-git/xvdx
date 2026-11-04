@@ -1,0 +1,120 @@
+{
+  "schema_version": "1.0.0",
+  "updated_at": "2026-11-12",
+  "exit_codes": {
+    "ok": 0,
+    "findings": 1,
+    "configuration": 2,
+    "pipeline": 3
+  },
+  "codes": {
+    "E001": {
+      "name": "EMPTY_FILE",
+      "severity": "error",
+      "message": "文件为空或仅包含空白字符",
+      "remediation": "删除空文件，或补充符合 frontmatter 规范的正文内容。"
+    },
+    "E002": {
+      "name": "INVALID_UTF8",
+      "severity": "error",
+      "message": "文件不是合法的 UTF-8 编码",
+      "remediation": "将文件重新保存为 UTF-8（允许 BOM），并检查损坏字节所在行。"
+    },
+    "E003": {
+      "name": "DUPLICATE_ID",
+      "severity": "error",
+      "message": "文档 ID 重复",
+      "remediation": "为冲突文档分配唯一 ID，或修正导致 ID 碰撞的元数据/文件名。"
+    },
+    "E004": {
+      "name": "MISSING_FRONTMATTER",
+      "severity": "error",
+      "message": "缺少 YAML frontmatter",
+      "remediation": "在文件首行添加 --- 起始分隔符，并填写 id、year、title、source、status 等必填字段。"
+    },
+    "E005": {
+      "name": "UNCLOSED_FRONTMATTER",
+      "severity": "error",
+      "message": "frontmatter 缺少结束分隔符",
+      "remediation": "在 frontmatter 末尾补上单独的 --- 行。"
+    },
+    "E006": {
+      "name": "INVALID_FRONTMATTER_LINE",
+      "severity": "error",
+      "message": "frontmatter 行格式非法",
+      "remediation": "使用扁平的 key: value 语法，移除不支持的缩进块或无效字符。"
+    },
+    "E007": {
+      "name": "MISSING_REQUIRED_FIELD",
+      "severity": "error",
+      "message": "frontmatter 缺少必填字段",
+      "remediation": "补齐缺失的必填字段：id、year、title、source、status。"
+    },
+    "E008": {
+      "name": "INVALID_FIELD_TYPE",
+      "severity": "error",
+      "message": "frontmatter 字段类型非法",
+      "remediation": "year 必须为 4 位整数，status 必须为允许的状态值，review_required 必须为布尔值。"
+    },
+    "E009": {
+      "name": "FILE_TOO_LARGE",
+      "severity": "error",
+      "message": "文件体积超过配置上限",
+      "remediation": "拆分大型文档，或调整 config/content_rules.json 的 limits.max_file_bytes。"
+    },
+    "E010": {
+      "name": "INVALID_FILENAME",
+      "severity": "error",
+      "message": "文件名不符合归档命名约定",
+      "remediation": "按 <年份><栏目><主题>--<来源>.md 重命名文件。"
+    },
+    "E011": {
+      "name": "CONTENT_ROOT_MISSING",
+      "severity": "error",
+      "message": "内容根目录不存在或不是目录",
+      "remediation": "检查 --root 参数或 config/content_rules.json 的 content_root。"
+    },
+    "E012": {
+      "name": "INVALID_CONFIG",
+      "severity": "error",
+      "message": "配置文件缺失、损坏或字段不完整",
+      "remediation": "检查 config/content_rules.json 与 config/error_codes.json 的 JSON 语法和必填键。"
+    },
+    "W001": {
+      "name": "HEADING_LEVEL_SKIP",
+      "severity": "warning",
+      "message": "标题层级跳跃",
+      "remediation": "按逐级递增的方式使用 Markdown 标题（# 到 ######）。"
+    },
+    "W002": {
+      "name": "DUPLICATE_HEADING_SLUG",
+      "severity": "warning",
+      "message": "同一文档内存在重复标题锚点",
+      "remediation": "为同名标题增加区分词，索引会自动追加 -2、-3 后缀消歧。"
+    },
+    "W003": {
+      "name": "BROKEN_INTERNAL_REFERENCE",
+      "severity": "error",
+      "message": "内部引用目标不存在",
+      "remediation": "修正相对路径、文档 ID 或标题锚点，使其指向已索引的文档或标题。"
+    },
+    "W004": {
+      "name": "EXTERNAL_REFERENCE",
+      "severity": "info",
+      "message": "外部链接未参与内部索引解析",
+      "remediation": "无需处理；若要纳入索引，请改为归档内相对路径。"
+    },
+    "W005": {
+      "name": "UTF8_BOM_PRESENT",
+      "severity": "info",
+      "message": "文件包含 UTF-8 BOM",
+      "remediation": "解析时已自动移除 BOM；批量规范化时可统一去除。"
+    },
+    "W006": {
+      "name": "MISSING_EXPECTED_TITLE",
+      "severity": "warning",
+      "message": "未找到语料惯用的加粗 H1 标题行",
+      "remediation": "保留 <strong><h1>...</h1></strong> 标题行以兼容基线清单统计。"
+    }
+  }
+}
