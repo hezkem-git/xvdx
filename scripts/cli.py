@@ -136,3 +136,38 @@ def cmd_index(args: argparse.Namespace) -> int:
     return 1 if args.strict and index["summary"]["errors"] > 0 else 0
 
 
+def cmd_report(args: argparse.Namespace) -> int:
+    try:
+        data = load_json(args.index, code="E011")
+    except PipelineError as exc:
+        print(f"ERROR [{exc.code}] {exc.message}", file=sys.stderr)
+        return 2
+    if "summary" not in data or "documents" not in data:
+        print("ERROR [E011] 索引文件格式无效，缺少 summary 或 documents", file=sys.stderr)
+        return 2
+    emit(render_report(data, args.format), args.output)
+    return 1 if args.strict and data["summary"].get("errors", 0) > 0 else 0
+
+
+COMMANDS: dict[str, Any] = {
+    "inventory": cmd_inventory,
+    "lint": cmd_lint,
+    "index": cmd_index,
+    "report": cmd_report,
+}
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return COMMANDS[args.command](args)
+    except PipelineError as exc:
+        print(f"ERROR [{exc.code}] {exc.message} ({exc.location})", file=sys.stderr)
+        return 3
+    except KeyboardInterrupt:
+        print("interrupted", file=sys.stderr)
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
