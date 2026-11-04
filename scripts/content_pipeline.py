@@ -185,3 +185,168 @@ class ParsedDocument:
     has_bom: bool = False
     size: int = 0
     diagnostics: list[Diagnostic] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not any(d.severity == "error" for d in self.diagnostics)
+
+
+def load_json(path: Path, code: str = "E012") -> dict[str, Any]:
+    """Load a JSON config and validate it is an object."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except OSError as exc:
+        raise PipelineError(code, f"无法读取配置文件 {path}: {exc}", str(path)) from exc
+    except json.JSONDecodeError as exc:
+        raise PipelineError(code, f"配置文件 JSON 非法 {path}: {exc}", str(path)) from exc
+    if not isinstance(data, dict):
+        raise PipelineError(code, f"配置文件根节点必须为对象: {path}", str(path))
+    return data
+
+
+def load_error_catalog(path: Path = DEFAULT_ERROR_CODES) -> dict[str, Any]:
+    """Load and validate config/error_codes.json."""
+    catalog = load_json(path)
+    if not isinstance(catalog.get("codes"), dict):
+        raise PipelineError("E012", "error_codes.json 缺少 codes 对象", str(path))
+    for code, spec in catalog["codes"].items():
+        if not isinstance(spec, dict) or not {"name", "severity", "message"}.issubset(spec):
+            raise PipelineError("E012", f"错误码 {code} 定义不完整", str(path))
+    return catalog
+
+
+def make_diagnostic(
+    catalog: dict[str, Any],
+    code: str,
+    location: SourceLocation,
+    detail: str = "",
+) -> Diagnostic:
+    """Create a Diagnostic enriched with metadata from the error catalog."""
+    spec = catalog["codes"].get(code)
+    if spec is None:
+        raise PipelineError("E012", f"未知错误码: {code}", location.path)
+    return Diagnostic(
+        code=code,
+        name=spec["name"],
+        severity=spec["severity"],
+        message=spec["message"],
+        location=location,
+        detail=detail,
+        remediation=spec.get("remediation", ""),
+    )
+
+
+def decode_utf8(raw: bytes) -> tuple[str, bool]:
+    """Strictly decode UTF-8 (BOM allowed). Raise PipelineError on invalid bytes."""
+    has_bom = raw.startswith(b"\xef\xbb\xbf")
+    try:
+        return raw.decode("utf-8-sig" if has_bom else "utf-8"), has_bom
+    except UnicodeDecodeError as exc:
+        line = raw[: exc.start].count(b"\n") + 1
+        column = exc.start - raw.rfind(b"\n", 0, exc.start)
+        raise PipelineError(
+            "E002",
+            f"字节 0x{raw[exc.start]:02x} 无法解码为 UTF-8: {exc.reason}",
+            f"line {line}, column {column}",
+        ) from exc
+
+
+def strip_fences(lines: list[str]) -> list[bool]:
+    """Return a mask marking lines inside fenced code blocks."""
+    in_fence = False
+    marker = ""
+    mask: list[bool] = []
+    for line in lines:
+        match = FENCE_RE.match(line)
+        if match:
+            ticks = match.group("ticks")
+            char = ticks[0]
+            if not in_fence:
+                in_fence = True
+                marker = char * min(len(ticks), 3)
+                mask.append(True)
+                continue
+            if char == marker[0] and len(ticks) >= len(marker) and not line[match.end() :].strip():
+                in_fence = False
+                marker = ""
+                mask.append(True)
+                continue
+        mask.append(in_fence)
+    return mask
+
+
+def slugify(text: str) -> str:
+    """Build a deterministic anchor slug from heading text."""
+    cleaned = HTML_TAG_RE.sub("", INLINE_CODE_RE.sub("", text))
+    cleaned = unquote(cleaned.strip()).strip()
+    core = ANCHOR_STRIP_RE.sub("-", cleaned).strip("-").lower()
+    core = SLUG_SAFE_RE.sub("", core)
+    return core or "section"
+
+
+def parse_frontmatter_block(block: str, start_line: int, relative_path: str) -> dict[str, Any]:
+    """Parse the supported flat YAML frontmatter subset, with line numbers."""
+    result: dict[str, Any] = {}
+    for offset, raw_line in enumerate(block.splitlines()):
+        line_no = start_line + offset
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        match = FRONTMATTER_KEY_RE.match(line)
+        if not match:
+            raise PipelineError(
+                "E006",
+                f"不支持的 frontmatter 行: {line!r}",
+                f"{relative_path}:{line_no}",
+            )
+        key, raw_value = match.group(1), match.group(2).strip()
+        value: Any
+        if raw_value == "true":
+            value = True
+        elif raw_value == "false":
+            value = False
+        elif raw_value.startswith("[") and raw_value.endswith("]"):
+            inner = raw_value[1:-1].strip()
+            value = (
+                [item.strip().strip('"').strip("'") for item in inner.split(",") if item.strip()]
+                if inner
+                else []
+            )
+        elif re.fullmatch(r"-?\d+", raw_value):
+            value = int(raw_value)
+        else:
+            value = raw_value.strip('"').strip("'")
+        if key in result:
+            raise PipelineError(
+                "E006",
+                f"frontmatter 字段 {key} 重复定义",
+                f"{relative_path}:{line_no}",
+            )
+        result[key] = value
+    return result
+
+
+def split_frontmatter(text: str, relative_path: str) -> tuple[dict[str, Any] | None, str, int, bool]:
+    """Split YAML frontmatter from body, yielding (meta, body, body_start_line, has_bom)."""
+    has_bom = text.startswith("\ufeff")
+    clean = text[1:] if has_bom else text
+    normalized = clean.replace("\r\n", "\n").replace("\r", "\n")
+    lines = normalized.split("\n")
+    if not lines or lines[0].strip() != "---":
+        return None, normalized, 1, has_bom
+    closing = None
+    for idx in range(1, len(lines)):
+        if lines[idx].strip() == "---":
+            closing = idx
+            break
+    if closing is None:
+        raise PipelineError(
+            "E005",
+            "文档以 '---' 开头但缺少结束分隔符",
+            f"{relative_path}:1",
+        )
+    meta = parse_frontmatter_block("\n".join(lines[1:closing]), 2, relative_path)
+    body = "\n".join(lines[closing + 1 :])
+    return meta, body, closing + 2, has_bom
+
+
