@@ -102,3 +102,37 @@ def cmd_inventory(args: argparse.Namespace) -> int:
     return 1 if args.strict and report["summary"]["anomaly_count"] > 0 else 0
 
 
+def cmd_lint(args: argparse.Namespace) -> int:
+    index = build_index(args.root, args.config, args.error_codes)
+    diagnostics = index["errors"] + index["warnings"] + index["info"]
+    if args.format == "json":
+        payload = json.dumps(
+            {
+                "summary": index["summary"],
+                "diagnostics": diagnostics,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ) + "\n"
+    else:
+        payload = "".join(format_diagnostic(d) + "\n" for d in diagnostics)
+        if not diagnostics:
+            payload = "OK: 未发现诊断问题\n"
+        payload += (
+            f"共检查 {index['summary']['documents']} 篇文档："
+            f"{index['summary']['errors']} 错误，"
+            f"{index['summary']['warnings']} 警告，"
+            f"{index['summary']['info']} 提示。\n"
+        )
+    emit(payload, args.output)
+    return 1 if args.strict and index["summary"]["errors"] > 0 else 0
+
+
+def cmd_index(args: argparse.Namespace) -> int:
+    index = build_index(args.root, args.config, args.error_codes)
+    write_json(args.output, index)
+    if not args.quiet:
+        emit(render_report(index, "markdown"), None)
+    return 1 if args.strict and index["summary"]["errors"] > 0 else 0
+
+
