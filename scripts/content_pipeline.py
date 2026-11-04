@@ -708,3 +708,181 @@ def check_duplicate_ids(docs: list[ParsedDocument], catalog: dict[str, Any]) -> 
             doc.id = doc.id or stable_id(doc.relative_path)
         assigned[doc.relative_path] = doc.id
     return diags, assigned
+
+
+def build_index(
+    root: Path = DEFAULT_CONTENT_ROOT,
+    rules_path: Path = DEFAULT_RULES,
+    error_codes_path: Path = DEFAULT_ERROR_CODES,
+) -> dict[str, Any]:
+    """Scan the archive, validate documents and build the complete index report."""
+    rules = load_json(rules_path)
+    catalog = load_error_catalog(error_codes_path)
+    if not root.is_dir():
+        raise PipelineError("E011", f"内容根目录不存在: {root}", str(root))
+    paths, _ = discover_documents(root, rules)
+    docs = [parse_document(p, root, catalog, rules) for p in paths]
+    diagnostics: list[Diagnostic] = [d for doc in docs for d in doc.diagnostics]
+    dup_diags, _ = check_duplicate_ids(docs, catalog)
+    diagnostics.extend(dup_diags)
+    diagnostics.extend(resolve_references(docs, catalog))
+
+    diagnostics.sort(
+        key=lambda d: (
+            d.location.path,
+            d.location.line or 0,
+            d.location.column or 0,
+            d.code,
+        )
+    )
+    errors = [d.to_dict() for d in diagnostics if d.severity == "error"]
+    warnings = [d.to_dict() for d in diagnostics if d.severity == "warning"]
+    info = [d.to_dict() for d in diagnostics if d.severity == "info"]
+
+    by_year: collections.Counter[str] = collections.Counter()
+    by_status: collections.Counter[str] = collections.Counter()
+    slug_index: dict[str, list[dict[str, Any]]] = {}
+    entries: list[dict[str, Any]] = []
+    for doc in docs:
+        if doc.year is not None:
+            by_year[str(doc.year)] += 1
+        if doc.frontmatter:
+            by_status[str(doc.frontmatter.get("status", "unknown"))] += 1
+        for heading in doc.headings:
+            slug_index.setdefault(heading.slug, []).append(
+                {
+                    "id": doc.id,
+                    "path": doc.relative_path,
+                    "level": heading.level,
+                    "text": heading.text,
+                    "line": heading.line,
+                }
+            )
+        entries.append(
+            {
+                "id": doc.id,
+                "path": doc.relative_path,
+                "year": doc.year,
+                "title": doc.title,
+                "source": doc.source,
+                "status": doc.frontmatter.get("status") if doc.frontmatter else None,
+                "sha256": doc.sha256,
+                "bytes": doc.size,
+                "encoding": doc.encoding,
+                "has_bom": doc.has_bom,
+                "legacy_title": doc.legacy_title,
+                "headings": [h.to_dict() for h in doc.headings],
+                "references": [r.to_dict() for r in doc.references],
+                "errors": [d.code for d in doc.diagnostics if d.severity == "error"],
+                "warnings": [d.code for d in doc.diagnostics if d.severity == "warning"],
+                "valid": doc.ok,
+            }
+        )
+
+    return {
+        "schema_version": "4.0.0",
+        "generated_at": dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).isoformat(timespec="seconds"),
+        "root": str(root),
+        "summary": {
+            "documents": len(docs),
+            "valid_documents": sum(1 for d in docs if d.ok),
+            "headings": sum(len(d.headings) for d in docs),
+            "references": sum(len(d.references) for d in docs),
+            "resolved_references": sum(1 for d in docs for r in d.references if r.status == "resolved"),
+            "broken_references": sum(1 for d in docs for r in d.references if r.status == "broken"),
+            "external_references": sum(1 for d in docs for r in d.references if r.status == "external"),
+            "errors": len(errors),
+            "warnings": len(warnings),
+            "info": len(info),
+            "by_year": dict(sorted(by_year.items())),
+            "by_status": dict(sorted(by_status.items())),
+        },
+        "errors": errors,
+        "warnings": warnings,
+        "info": info,
+        "slug_index": slug_index,
+        "documents": entries,
+    }
+
+
+def write_json(path: Path, data: dict[str, Any]) -> None:
+    """Atomically write UTF-8 JSON with LF line endings."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+        os.replace(tmp, path)
+    except OSError as exc:
+        raise PipelineError("E011", f"无法写入 {path}: {exc}", str(path)) from exc
+
+
+def format_diagnostic(diag: dict[str, Any]) -> str:
+    loc = diag["location"]
+    where = loc["path"]
+    if "line" in loc:
+        where += f":{loc['line']}"
+        if "column" in loc:
+            where += f":{loc['column']}"
+    if "field" in loc:
+        where += f" ({loc['field']})"
+    detail = f" — {diag['detail']}" if diag.get("detail") else ""
+    return f"{diag['severity'].upper()} [{diag['code']} {diag['name']}] {where}: {diag['message']}{detail}"
+
+
+def render_report(index: dict[str, Any], fmt: str = "markdown") -> str:
+    """Render a human-readable report from an index document."""
+    summary = index["summary"]
+    if fmt == "json":
+        return json.dumps(
+            {
+                "schema_version": index["schema_version"],
+                "generated_at": index["generated_at"],
+                "summary": summary,
+                "errors": index["errors"],
+                "warnings": index["warnings"],
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    counts = collections.Counter(d["code"] for d in index["errors"] + index["warnings"] + index["info"])
+    lines = [
+        "# 内容索引与解析报告",
+        "",
+        f"- 生成时间：{index['generated_at']}",
+        f"- 文档总数：{summary['documents']}（有效 {summary['valid_documents']}）",
+        f"- 标题数：{summary['headings']}，内部引用：{summary['resolved_references']} 已解析 / {summary['broken_references']} 失效 / {summary['external_references']} 外部",
+        f"- 诊断：错误 {summary['errors']}，警告 {summary['warnings']}，提示 {summary['info']}",
+        "",
+        "## 诊断码分布",
+        "",
+        "| 错误码 | 数量 |",
+        "| --- | --- |",
+    ]
+    lines += [f"| {code} | {count} |" for code, count in sorted(counts.items())] or ["| 无 | 0 |"]
+    lines += ["", "## 错误与警告明细（最多 50 条）", ""]
+    details = index["errors"] + index["warnings"]
+    lines += [f"- {format_diagnostic(d)}" for d in details[:50]] or ["- 无诊断问题"]
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Markdown parsing and content index core.")
+    parser.add_argument("--root", type=Path, default=DEFAULT_CONTENT_ROOT)
+    parser.add_argument("--config", type=Path, default=DEFAULT_RULES)
+    parser.add_argument("--error-codes", type=Path, default=DEFAULT_ERROR_CODES)
+    parser.add_argument("--output", type=Path, default=DEFAULT_INDEX)
+    parser.add_argument("--format", choices=("markdown", "json"), default="markdown")
+    parser.add_argument("--strict", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        result = build_index(args.root, args.config, args.error_codes)
+        write_json(args.output, result)
+    except PipelineError as exc:
+        print(f"ERROR [{exc.code}] {exc.message} ({exc.location})", file=sys.stderr)
+        return 2
+    print(render_report(result, args.format))
+    return 1 if args.strict and result["summary"]["errors"] else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
