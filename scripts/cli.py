@@ -67,3 +67,38 @@ def build_parser() -> argparse.ArgumentParser:
     p_report.add_argument("--index", type=Path, default=DEFAULT_INDEX, help="path to index.json")
     p_report.add_argument("--format", choices=("markdown", "json"), default="markdown")
     return parser
+
+
+def emit(payload: str, output: Path | None, suffix: str = ".txt") -> None:
+    """Print payload and optionally write it to a file."""
+    if output is not None:
+        try:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(payload, encoding="utf-8", newline="\n")
+        except OSError as exc:
+            raise PipelineError("E011", f"无法写入 {output}: {exc}", str(output)) from exc
+    sys.stdout.write(payload)
+
+
+def cmd_inventory(args: argparse.Namespace) -> int:
+    try:
+        rules = load_json(args.config)
+        report = build_inventory(args.root, rules)
+    except (InventoryError, PipelineError) as exc:
+        code = getattr(exc, "code", "E012")
+        print(f"ERROR [{code}] {exc}", file=sys.stderr)
+        return 2
+    if args.output is not None:
+        write_report(report, args.output, args.format)
+    if not args.quiet and args.output is None:
+        if args.format == "markdown":
+            # render_markdown is imported lazily to keep CLI startup lean.
+            from inventory import render_markdown
+            emit(render_markdown(report), None)
+        else:
+            emit(json.dumps(report, ensure_ascii=False, indent=2) + "\n", None)
+    elif not args.quiet:
+        emit(render_summary(report), None)
+    return 1 if args.strict and report["summary"]["anomaly_count"] > 0 else 0
+
+
