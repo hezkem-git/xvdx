@@ -526,3 +526,185 @@ def is_external_url(target: str) -> bool:
     return bool(re.match(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)", target))
 
 
+def parse_document(
+    path: Path,
+    root: Path,
+    catalog: dict[str, Any],
+    rules: dict[str, Any] | None = None,
+) -> ParsedDocument:
+    """Read, decode, validate and parse one Markdown document."""
+    try:
+        relative = path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        relative = path.name
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise PipelineError("E011", f"无法读取文件 {path}: {exc}", relative) from exc
+
+    doc = ParsedDocument(path=str(path), relative_path=relative, raw=raw, text="", frontmatter=None, body="", body_line_offset=1, size=len(raw))
+    doc.sha256 = hashlib.sha256(raw).hexdigest()
+    doc.encoding = "utf-8"
+    doc.has_bom = raw.startswith(b"\xef\xbb\xbf")
+
+    if not raw.strip():
+        doc.diagnostics.append(make_diagnostic(catalog, "E001", SourceLocation(relative, 1)))
+        return doc
+    if rules and doc.size > rules.get("limits", {}).get("max_file_bytes", 10**12):
+        doc.diagnostics.append(make_diagnostic(catalog, "E009", SourceLocation(relative, 1), f"{doc.size} bytes"))
+
+    try:
+        text, doc.has_bom = decode_utf8(raw)
+    except PipelineError as exc:
+        doc.diagnostics.append(
+            make_diagnostic(catalog, "E002", SourceLocation(relative), exc.message)
+        )
+        return doc
+    doc.text = text
+    if doc.has_bom:
+        doc.diagnostics.append(make_diagnostic(catalog, "W005", SourceLocation(relative, 1)))
+
+    try:
+        meta, body, offset, _ = split_frontmatter(text, relative)
+    except PipelineError as exc:
+        code = exc.code
+        doc.diagnostics.append(make_diagnostic(catalog, code, SourceLocation(relative, 1), exc.message))
+        return doc
+
+    doc.frontmatter = meta
+    doc.body = body
+    doc.body_line_offset = offset
+    doc.diagnostics.extend(validate_frontmatter(meta, relative, 1, catalog))
+    if meta is not None:
+        doc.id = str(meta.get("id")) if meta.get("id") else None
+        year_value = meta.get("year")
+        doc.year = year_value if isinstance(year_value, int) else None
+        doc.source = str(meta.get("source")) if meta.get("source") else None
+
+    lines = body.split("\n")
+    legacy = LEGACY_TITLE_RE.search(body)
+    if legacy:
+        doc.legacy_title = legacy.group("title").strip()
+    doc.title = str(meta.get("title")).strip() if meta and meta.get("title") else doc.legacy_title
+    if doc.legacy_title is None:
+        doc.diagnostics.append(make_diagnostic(catalog, "W006", SourceLocation(relative, offset)))
+
+    headings, heading_diags = extract_headings(body, offset, relative, catalog)
+    doc.headings = headings
+    doc.diagnostics.extend(heading_diags)
+    doc.references = extract_references(body, offset, relative)
+    return doc
+
+
+def discover_documents(root: Path, rules: dict[str, Any] | None = None) -> tuple[list[Path], list[Diagnostic] | None]:
+    """Find all Markdown content files under root, excluding project docs."""
+    if not root.is_dir():
+        return [], None
+    ext = (rules or {}).get("file_extension", ".md")
+    paths = sorted(
+        p for p in root.rglob("*")
+        if p.is_file()
+        and p.name.endswith(ext)
+        and p.name not in EXCLUDED_DOCS
+        and not (EXCLUDED_PARTS & set(p.parts))
+    )
+    return paths, []
+
+
+def resolve_references(
+    docs: list[ParsedDocument],
+    catalog: dict[str, Any],
+) -> list[Diagnostic]:
+    """Resolve wiki links, relative paths and doc-ID references across the corpus."""
+    by_id: dict[str, ParsedDocument] = {}
+    by_path: dict[str, ParsedDocument] = {}
+    for doc in docs:
+        if doc.id and doc.ok:
+            by_id[doc.id] = doc
+        by_path[doc.relative_path] = doc
+        by_path[doc.path] = doc
+
+    diags: list[Diagnostic] = []
+    for doc in docs:
+        for ref in doc.references:
+            target = ref.target.strip()
+            if is_external_url(target) or target.startswith("mailto:"):
+                ref.status = "external"
+                continue
+            raw_target, _, anchor_part = target.partition("#")
+            anchor = unquote(anchor_part) if anchor_part else None
+            ref.anchor = anchor
+            raw_target = unquote(raw_target.strip())
+            if not raw_target:
+                # Same-document anchor such as [[#heading]].
+                match_doc = doc
+            elif raw_target.startswith("doc:"):
+                match_doc = by_id.get(raw_target[4:])
+            elif raw_target.startswith("id:"):
+                match_doc = by_id.get(raw_target[3:])
+            elif raw_target in by_id:
+                match_doc = by_id[raw_target]
+            else:
+                base = Path(doc.relative_path).parent
+                joined = (base / raw_target).as_posix() if not raw_target.startswith("/") else raw_target.lstrip("/")
+                normalized = os.path.normpath(joined).replace("\\", "/")
+                match_doc = by_path.get(normalized) or by_path.get(raw_target)
+                if match_doc is None and raw_target.endswith(".md"):
+                    match_doc = by_path.get(raw_target[:-3] + ".md")
+            if match_doc is None:
+                ref.status = "broken"
+                diags.append(
+                    make_diagnostic(
+                        catalog,
+                        "W003",
+                        SourceLocation(doc.relative_path, ref.line, ref.column),
+                        f"未找到内部引用目标 '{target}'",
+                    )
+                )
+                continue
+            ref.resolved_path = match_doc.relative_path
+            ref.resolved_id = match_doc.id
+            if anchor and not any(h.slug == anchor or h.text == anchor for h in match_doc.headings):
+                ref.status = "broken"
+                diags.append(
+                    make_diagnostic(
+                        catalog,
+                        "W003",
+                        SourceLocation(doc.relative_path, ref.line, ref.column),
+                        f"标题锚点 '#{anchor}' 在 {match_doc.relative_path} 中不存在",
+                    )
+                )
+            else:
+                ref.status = "resolved"
+    return diags
+
+
+def check_duplicate_ids(docs: list[ParsedDocument], catalog: dict[str, Any]) -> tuple[list[Diagnostic], dict[str, str]]:
+    """Report duplicate frontmatter IDs and assign collision-free index keys."""
+    seen: dict[str, ParsedDocument] = {}
+    diags: list[Diagnostic] = []
+    assigned: dict[str, str] = {}
+    for doc in docs:
+        raw_id = doc.id
+        if raw_id and raw_id in seen:
+            first = seen[raw_id]
+            diags.append(
+                make_diagnostic(
+                    catalog,
+                    "E003",
+                    SourceLocation(doc.relative_path, 1, field="id"),
+                    f"ID '{raw_id}' 与 {first.relative_path} 冲突",
+                )
+            )
+            unique = f"{raw_id}--{stable_id(doc.relative_path)[-8:]}"
+            suffix = 2
+            while unique in assigned.values():
+                unique = f"{raw_id}--{suffix}"
+                suffix += 1
+            doc.id = unique
+        elif raw_id:
+            seen[raw_id] = doc
+        else:
+            doc.id = doc.id or stable_id(doc.relative_path)
+        assigned[doc.relative_path] = doc.id
+    return diags, assigned
