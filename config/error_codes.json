@@ -7,6 +7,11 @@
     "configuration": 2,
     "pipeline": 3
   },
+  "stages": {
+    "parse": "Read bytes, check capacity, decode UTF-8, normalize line endings and extract structure per document.",
+    "validate": "Run boundary, metadata, filename, year, duplicate and reference checks across all parsed documents.",
+    "report": "Render human-readable and machine-readable reports without mutating inputs."
+  },
   "codes": {
     "E001": {
       "name": "EMPTY_FILE",
