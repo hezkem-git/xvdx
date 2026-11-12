@@ -65,7 +65,7 @@
       "name": "FILE_TOO_LARGE",
       "severity": "error",
       "message": "文件体积超过配置上限",
-      "remediation": "拆分大型文档，或调整 config/content_rules.json 的 limits.max_file_bytes。"
+      "remediation": "拆分大型文档，或调整 config/limits.json 的 capacity.max_file_bytes。"
     },
     "E010": {
       "name": "INVALID_FILENAME",
