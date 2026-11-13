@@ -1,0 +1,47 @@
+{
+  "schema_version": "1.0.0",
+  "updated_at": "2026-11-26",
+  "path": {
+    "max_path_chars": 240,
+    "max_filename_chars": 180,
+    "forbidden_segments": [".", "..", ".git", "__pycache__"],
+    "forbidden_characters": ["\u0000", "<", ">", ":", "\"", "|", "?", "*"],
+    "allow_absolute": false,
+    "allow_symlink": false
+  },
+  "encoding": {
+    "expected_line_ending": "CRLF",
+    "allowed_line_endings": ["CRLF", "LF"],
+    "allow_bom": true,
+    "max_bom_count": 1
+  },
+  "content": {
+    "allowed_control_chars": ["\t", "\n", "\r"],
+    "forbidden_control_ranges": [[0, 31], [127, 159]],
+    "forbid_inline_bom": true,
+    "max_title_chars": 120,
+    "max_label_chars": 16,
+    "max_line_chars": 4000,
+    "max_headings": 200,
+    "max_references": 500,
+    "max_diagnostics_per_document": 50
+  },
+  "capacity": {
+    "max_documents": 2000,
+    "max_total_bytes": 67108864,
+    "max_file_bytes": 1048576,
+    "min_file_bytes": 16,
+    "max_diagnostics_total": 5000
+  },
+  "year": {
+    "min": 2025,
+    "max": 2027,
+    "strict_directory_match": true,
+    "directory_pattern": "^content/archive/(?P<year>\\d{4})/"
+  },
+  "duplicates": {
+    "title": "W008",
+    "source": "W010",
+    "id": "E003"
+  }
+}
