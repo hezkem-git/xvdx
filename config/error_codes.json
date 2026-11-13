@@ -83,7 +83,37 @@
       "name": "INVALID_CONFIG",
       "severity": "error",
       "message": "配置文件缺失、损坏或字段不完整",
-      "remediation": "检查 config/content_rules.json 与 config/error_codes.json 的 JSON 语法和必填键。"
+      "remediation": "检查 config/content_rules.json、config/error_codes.json 与 config/limits.json 的 JSON 语法和必填键。"
+    },
+    "E013": {
+      "name": "PATH_TRAVERSAL",
+      "severity": "error",
+      "message": "检测到路径穿越或不安全路径",
+      "remediation": "移除 ../、绝对路径、符号链接或非法字符，仅保留内容根目录内的相对路径。"
+    },
+    "E014": {
+      "name": "CONTROL_CHARACTER",
+      "severity": "error",
+      "message": "正文包含非法控制字符或内嵌 BOM",
+      "remediation": "删除 NUL、控制字符及正文中的 U+FEFF，仅保留制表符与合法换行。"
+    },
+    "E015": {
+      "name": "TITLE_TOO_LONG",
+      "severity": "error",
+      "message": "标题超过配置长度上限",
+      "remediation": "精简标题至 config/limits.json 的 content.max_title_chars 字符以内。"
+    },
+    "E016": {
+      "name": "YEAR_DIRECTORY_MISMATCH",
+      "severity": "error",
+      "message": "文件名/元数据年份与归档目录年份不一致",
+      "remediation": "将文件移动到对应年份目录，或修正文件名与 frontmatter 的 year 字段。"
+    },
+    "E017": {
+      "name": "CAPACITY_EXCEEDED",
+      "severity": "error",
+      "message": "超出语料容量上限（文档数或总字节数）",
+      "remediation": "拆分批次或调整 config/limits.json 的 capacity 配置。"
     },
     "W001": {
       "name": "HEADING_LEVEL_SKIP",
