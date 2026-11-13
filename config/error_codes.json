@@ -150,6 +150,36 @@
       "severity": "warning",
       "message": "未找到语料惯用的加粗 H1 标题行",
       "remediation": "保留 <strong><h1>...</h1></strong> 标题行以兼容基线清单统计。"
+    },
+    "W007": {
+      "name": "UNEXPECTED_LINE_ENDING",
+      "severity": "warning",
+      "message": "行尾格式与配置不一致",
+      "remediation": "统一转换为 config/limits.json 指定的 CRLF 行尾。"
+    },
+    "W008": {
+      "name": "DUPLICATE_TITLE",
+      "severity": "warning",
+      "message": "语料中存在重复标题",
+      "remediation": "为标题增加栏目或年份区分词，或确认归档去重策略。"
+    },
+    "W009": {
+      "name": "LINE_TOO_LONG",
+      "severity": "warning",
+      "message": "单行长度超过配置上限",
+      "remediation": "拆分超长段落，避免单行超过 content.max_line_chars。"
+    },
+    "W010": {
+      "name": "DUPLICATE_SOURCE",
+      "severity": "info",
+      "message": "同一来源在语料中重复出现",
+      "remediation": "用于来源分布统计，无需处理；如为误标请修正 source 字段。"
+    },
+    "W011": {
+      "name": "STAGE_PARTIAL_FAILURE",
+      "severity": "warning",
+      "message": "部分文档解析或校验失败，已隔离并继续处理",
+      "remediation": "查看 validation.json 的 stage_errors 与 documents 明细后逐篇修复。"
     }
   }
 }
