@@ -10,6 +10,7 @@
   "stages": {
     "parse": "Read bytes, check capacity, decode UTF-8, normalize line endings and extract structure per document.",
     "validate": "Run boundary, metadata, filename, year, duplicate and reference checks across all parsed documents.",
+    "risk": "Classify high-risk expressions via config/risk_terms.json, mark archived-review, build review queue and enforce the publication gate.",
     "report": "Render human-readable and machine-readable reports without mutating inputs."
   },
   "codes": {
