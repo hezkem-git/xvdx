@@ -181,6 +181,18 @@
       "severity": "warning",
       "message": "部分文档解析或校验失败，已隔离并继续处理",
       "remediation": "查看 validation.json 的 stage_errors 与 documents 明细后逐篇修复。"
+    },
+    "R001": {
+      "name": "PUBLICATION_GATE_BLOCKED",
+      "severity": "error",
+      "message": "文档命中高风险表述或处于人工复核状态，发布门禁已阻断",
+      "remediation": "将索引状态标记为 archived-review 并在 content/review-queue.json 中完成人工复核；禁止自动生成推广文案。"
+    },
+    "R002": {
+      "name": "RISK_TERMS_INVALID",
+      "severity": "error",
+      "message": "config/risk_terms.json 缺失、损坏或规则字段不完整",
+      "remediation": "检查规则版本、categories、severity_order、gate 与正则表达式语法，确保 auto_generate_promotional_copy 为 false。"
     }
   }
 }
