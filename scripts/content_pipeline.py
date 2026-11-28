@@ -35,8 +35,8 @@ EXCLUDED_DOCS = frozenset({"README.md", "CHANGELOG.md"})
 EXCLUDED_PARTS = frozenset({".git", "__pycache__"})
 
 FRONTMATTER_REQUIRED = ("id", "year", "title", "source", "status")
-ALLOWED_STATUS = frozenset({"archived", "migrated", "pending", "quarantined", "review"})
-REVIEW_KEYWORDS = ("必中", "稳赚", "带赚", "包赔", "回本", "包赚")
+ALLOWED_STATUS = frozenset({"archived", "migrated", "pending", "quarantined", "review", "archived-review"})
+REVIEW_KEYWORDS = ("必中", "稳赚", "带赚", "包赔", "回本", "包赚", "平台官网", "合法吗")
 
 # ATX headings, with optional trailing closing hashes, ignoring fenced code blocks.
 ATX_HEADING_RE = re.compile(r"^(?P<hashes>#{1,6})(?:\s+|$)(?P<text>.*?)\s*#*\s*$")
