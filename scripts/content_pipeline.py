@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import unquote
 
 from archive_layout import classify_year, stable_id
+from risk_classifier import assess_document, load_rules as load_risk_rules
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_RULES = REPO_ROOT / "config" / "content_rules.json"
