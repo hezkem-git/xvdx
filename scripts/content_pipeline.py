@@ -29,6 +29,8 @@ DEFAULT_RULES = REPO_ROOT / "config" / "content_rules.json"
 DEFAULT_ERROR_CODES = REPO_ROOT / "config" / "error_codes.json"
 DEFAULT_CONTENT_ROOT = REPO_ROOT / "content"
 DEFAULT_INDEX = DEFAULT_CONTENT_ROOT / "index.json"
+DEFAULT_RISK_RULES = REPO_ROOT / "config" / "risk_terms.json"
+DEFAULT_REVIEW_QUEUE = DEFAULT_CONTENT_ROOT / "review-queue.json"
 EXCLUDED_DOCS = frozenset({"README.md", "CHANGELOG.md"})
 EXCLUDED_PARTS = frozenset({".git", "__pycache__"})
 
