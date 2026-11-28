@@ -1,0 +1,80 @@
+{
+  "schema_version": "1.0.0",
+  "updated_at": "2026-12-08",
+  "index_status": "archived-review",
+  "review_state": "pending",
+  "normalization": {
+    "unicode_form": "NFKC",
+    "strip_combining_marks": true,
+    "strip_zero_width": true,
+    "strip_whitespace": true,
+    "casefold": true
+  },
+  "severity_order": ["low", "medium", "high", "critical"],
+  "gate": {
+    "block_on_severity": ["high", "critical"],
+    "block_on_status": ["archived-review", "quarantined", "review"],
+    "allow_status": ["archived", "migrated", "pending"],
+    "diagnostic_code": "R001",
+    "auto_generate_promotional_copy": false
+  },
+  "default_disposition": "未命中高风险表述，可按常规归档流程处理，仍需人工抽检。",
+  "categories": [
+    {
+      "id": "guaranteed_win",
+      "label": "保证中奖/稳赢承诺",
+      "severity": "critical",
+      "terms": ["必中", "必赢", "稳赢", "稳贏", "包中", "永远不输", "100%", "百分之百"],
+      "patterns": ["必[\\s\\W_]{0,3}中", "稳[\\s\\W_]{0,3}[赢贏]"],
+      "disposition": "立即阻断发布，转入人工合规复核；禁止改写或生成任何中奖承诺类文案。"
+    },
+    {
+      "id": "guaranteed_profit",
+      "label": "保证收益/回本承诺",
+      "severity": "critical",
+      "terms": ["稳赚", "穩賺", "包赚", "包賺", "包赔", "包賠", "回本", "回血", "上岸", "翻倍", "稳赚不赔"],
+      "patterns": ["稳[\\s\\W_]{0,3}[赚賺挣掙]", "回[\\s\\W_]{0,3}本"],
+      "disposition": "立即阻断发布，转入人工合规复核；禁止改写或生成任何保本、回本、稳赚类文案。"
+    },
+    {
+      "id": "mentor_recruitment",
+      "label": "导师带单/带赚导流",
+      "severity": "critical",
+      "terms": ["带赚", "帶賺", "带回本", "带回血", "导师计划", "导师带", "一对一为您服务", "精准导师", "老师一对一"],
+      "patterns": ["带[\\s\\W_]{0,3}[赚賺]", "一[\\s\\W_]{0,3}对[\\s\\W_]{0,3}一"],
+      "disposition": "立即阻断发布，转入人工合规复核；禁止生成导师带单或导流文案。"
+    },
+    {
+      "id": "platform_official",
+      "label": "平台官网/入口导流",
+      "severity": "high",
+      "terms": ["平台官网", "官网首页", "官方网站", "官方平台", "正规平台", "官网登录", "点击注册", "点击开户", "网址复制浏览器打开"],
+      "patterns": ["平台[\\s\\W_]{0,3}官网", "官方[\\s\\W_]{0,3}平台"],
+      "disposition": "暂停发布并转人工核验站点资质与投放渠道；未核验前不得作为官方入口展示。"
+    },
+    {
+      "id": "legality_inquiry",
+      "label": "合规性/合法性争议表述",
+      "severity": "high",
+      "terms": ["合法吗", "犯法吗", "属赌钱吗", "是真的吗", "正规彩票", "合法平台", "彩票是合法的"],
+      "patterns": ["合[\\s\\W_]{0,3}法[\\s\\W_]{0,3}吗", "犯[\\s\\W_]{0,3}法[\\s\\W_]{0,3}吗"],
+      "disposition": "暂停发布并转人工法务复核；仅允许保留中性事实说明，不得借合规提问做推广引导。"
+    },
+    {
+      "id": "deposit_incentive",
+      "label": "充值返利/代理返佣诱导",
+      "severity": "high",
+      "terms": ["首存", "存款送", "充值最高返利", "返佣", "代理抽成", "存款笔笔赠送", "开户注册"],
+      "patterns": ["首[\\s\\W_]{0,3}存", "返[\\s\\W_]{0,3}佣"],
+      "disposition": "暂停发布并转人工合规复核；移除返利、返佣与注册诱导信息后再评估。"
+    },
+    {
+      "id": "lottery_promotion",
+      "label": "博彩/私彩内容特征",
+      "severity": "medium",
+      "terms": ["快3", "大小单双", "和值", "倍投", "购彩", "投注", "赔率", "彩票平台", "计划群"],
+      "patterns": ["快[\\s\\W_]{0,2}3"],
+      "disposition": "标记为博彩相关内容并进入人工复核队列；不得自动生成玩法介绍或推广文案。"
+    }
+  ]
+}
