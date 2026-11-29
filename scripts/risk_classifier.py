@@ -103,3 +103,91 @@ def validate_rules(spec: dict[str, Any]) -> dict[str, Any]:
             except re.error as exc:
                 raise RiskConfigError(f"categories[{index}] 正则非法 {raw!r}: {exc}") from exc
     return spec
+
+
+def load_rules(path: Path = DEFAULT_RULES) -> dict[str, Any]:
+    """Load and validate the risk term configuration."""
+    return validate_rules(load_json(path))
+
+
+def compile_rules(spec: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return deterministic matching rules ordered by severity (critical first)."""
+    severity_rank = {name: i for i, name in enumerate(spec["severity_order"])}
+    compiled: list[dict[str, Any]] = []
+    for category in spec["categories"]:
+        sources: list[tuple[str, str]] = [("term", term) for term in category["terms"]]
+        sources.extend(("pattern", pat) for pat in category.get("patterns", []))
+        regexes: list[re.Pattern[str]] = []
+        literals: list[str] = []
+        for kind, raw in sources:
+            norm = normalize_text(raw)
+            if not norm:
+                continue
+            expr = compile_term(raw) if kind == "term" else norm
+            try:
+                regexes.append(re.compile(expr))
+            except re.error as exc:
+                raise RiskConfigError(f"无法编译规则 {category['id']} 中的 {raw!r}: {exc}") from exc
+            if kind == "term":
+                literals.append(norm)
+        compiled.append(
+            {
+                "id": category["id"],
+                "label": category["label"],
+                "severity": category["severity"],
+                "rank": severity_rank[category["severity"]],
+                "disposition": category.get("disposition", ""),
+                "literals": sorted(set(literals), key=lambda s: (-len(s), s)),
+                "regexes": regexes,
+            }
+        )
+    compiled.sort(key=lambda rule: (-rule["rank"], rule["id"]))
+    return compiled
+
+
+def assess_text(text: str, rules: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Assess raw text (title + body) and return flags, severity, matches and disposition.
+
+    Returns a JSON-serializable assessment; no promotional copy is generated.
+    """
+    spec = rules or load_rules()
+    compiled = compile_rules(spec)
+    normalized = normalize_text(text)
+    matches: list[dict[str, Any]] = []
+    flags: list[str] = []
+    dispositions: list[str] = []
+    severity: str | None = None
+    rank = -1
+    for rule in compiled:
+        hits: list[str] = []
+        for literal in rule["literals"]:
+            if literal in normalized and literal not in hits:
+                hits.append(literal)
+        for regex in rule["regexes"]:
+            for found in regex.findall(normalized):
+                token = found if isinstance(found, str) else str(found)
+                if token and token not in hits:
+                    hits.append(token)
+        if hits:
+            flags.append(rule["id"])
+            matches.append(
+                {
+                    "category": rule["id"],
+                    "label": rule["label"],
+                    "severity": rule["severity"],
+                    "terms": sorted(hits, key=lambda s: (-len(s), s))[:12],
+                }
+            )
+            if rule["disposition"] and rule["disposition"] not in dispositions:
+                dispositions.append(rule["disposition"])
+            if rule["rank"] > rank:
+                rank = rule["rank"]
+                severity = rule["severity"]
+    flags.sort()
+    return {
+        "risk_flags": flags,
+        "severity": severity or "none",
+        "review_required": bool(flags),
+        "matches": matches,
+        "disposition": " ".join(dispositions) if dispositions else spec["default_disposition"],
+    }
