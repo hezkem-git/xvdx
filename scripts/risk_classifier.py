@@ -191,3 +191,82 @@ def assess_text(text: str, rules: dict[str, Any] | None = None) -> dict[str, Any
         "matches": matches,
         "disposition": " ".join(dispositions) if dispositions else spec["default_disposition"],
     }
+
+
+def assess_document(doc: dict[str, Any], rules: dict[str, Any]) -> dict[str, Any]:
+    """Assess an index document using its filename, title and frontmatter metadata."""
+    path = doc.get("path")
+    if not isinstance(path, str) or not path:
+        raise RiskInputError("索引文档缺少有效的 path 字段")
+    parts = [Path(path).name, str(doc.get("title") or ""), str(doc.get("source") or "")]
+    existing_flags = doc.get("risk_flags")
+    if isinstance(existing_flags, list):
+        parts.extend(str(flag) for flag in existing_flags)
+    assessment = assess_text(" ".join(parts), rules)
+    assessment.update(
+        {
+            "id": doc.get("id"),
+            "path": path,
+            "year": doc.get("year"),
+            "title": doc.get("title"),
+            "source": doc.get("source"),
+            "current_status": doc.get("status"),
+        }
+    )
+    return assessment
+
+
+def build_review_queue(
+    index: dict[str, Any],
+    rules: dict[str, Any],
+    generated_at: str | None = None,
+) -> dict[str, Any]:
+    """Build the manual review queue from an index document collection."""
+    documents = index.get("documents")
+    if not isinstance(documents, list):
+        raise RiskInputError("索引缺少 documents 数组")
+    gate = rules["gate"]
+    severity_rank = {name: i for i, name in enumerate(rules["severity_order"])}
+    block_rank = min((severity_rank[s] for s in gate["block_on_severity"] if s in severity_rank), default=0)
+    reviewed_flags = set(gate.get("review_state_flags") or ["archived-review", "review", "quarantined"])
+
+    items: list[dict[str, Any]] = []
+    blocked = 0
+    flagged = 0
+    for doc in documents:
+        if not isinstance(doc, dict):
+            raise RiskInputError("索引 documents 中存在非对象条目")
+        result = assess_document(doc, rules)
+        if not result["review_required"]:
+            continue
+        flagged += 1
+        severity = result["severity"]
+        current_status = result["current_status"]
+        is_reviewed = current_status in reviewed_flags
+        gate_blocked = (
+            severity_rank.get(severity, -1) >= block_rank
+            or current_status in gate["block_on_status"]
+        )
+        if gate_blocked:
+            blocked += 1
+        items.append(
+            {
+                "id": result["id"],
+                "path": result["path"],
+                "year": result["year"],
+                "title": result["title"],
+                "source": result["source"],
+                "risk_flags": result["risk_flags"],
+                "severity": severity,
+                "matches": result["matches"],
+                "index_status": rules["index_status"],
+                "previous_status": current_status,
+                "review_state": "completed" if is_reviewed else rules["review_state"],
+                "publication_allowed": False,
+                "gate_reason": gate["diagnostic_code"] if gate_blocked else None,
+                "disposition": result["disposition"],
+            }
+        )
+
+    def item_key(item: dict[str, Any]) -> tuple[int, str, str]:
+        return (-severity_rank.get(item["severity"], -1), item["path"], str(item["id"] or ""))
