@@ -270,3 +270,122 @@ def build_review_queue(
 
     def item_key(item: dict[str, Any]) -> tuple[int, str, str]:
         return (-severity_rank.get(item["severity"], -1), item["path"], str(item["id"] or ""))
+
+    items.sort(key=item_key)
+    by_severity = {name: sum(1 for i in items if i["severity"] == name) for name in rules["severity_order"]}
+    by_flag: dict[str, int] = {}
+    for item in items:
+        for flag in item["risk_flags"]:
+            by_flag[flag] = by_flag.get(flag, 0) + 1
+    return {
+        "schema_version": "1.0.0",
+        "generated_at": generated_at
+        or dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).isoformat(timespec="seconds"),
+        "rules_version": rules["schema_version"],
+        "policy": {
+            "index_status": rules["index_status"],
+            "review_state": rules["review_state"],
+            "block_on_severity": gate["block_on_severity"],
+            "block_on_status": gate["block_on_status"],
+            "diagnostic_code": gate["diagnostic_code"],
+            "auto_generate_promotional_copy": gate["auto_generate_promotional_copy"],
+        },
+        "summary": {
+            "documents_scanned": len(documents),
+            "flagged_documents": flagged,
+            "review_queue_size": len(items),
+            "publication_blocked": blocked,
+            "by_severity": by_severity,
+            "by_flag": dict(sorted(by_flag.items())),
+        },
+        "items": items,
+    }
+
+
+def apply_index_status(index: dict[str, Any], rules: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of the index with flagged documents marked archived-review."""
+    updated = json.loads(json.dumps(index, ensure_ascii=False))
+    gate = rules["gate"]
+    status = rules["index_status"]
+    code = gate["diagnostic_code"]
+    for doc in updated.get("documents", []):
+        result = assess_document(doc, rules)
+        if result["review_required"]:
+            doc["status"] = status
+            doc["risk_flags"] = result["risk_flags"]
+            doc["risk_severity"] = result["severity"]
+            doc["review_required"] = True
+            doc["publication_allowed"] = False
+            doc["gate_code"] = code
+    by_status: dict[str, int] = {}
+    blocked = 0
+    for doc in updated["documents"]:
+        key = str(doc.get("status") or "unknown")
+        by_status[key] = by_status.get(key, 0) + 1
+        if not doc.get("publication_allowed", True):
+            blocked += 1
+    updated["summary"]["by_status"] = dict(sorted(by_status.items()))
+    updated["summary"]["publication_blocked"] = blocked
+    updated["summary"]["review_status"] = status
+    return updated
+
+
+def check_publication_gate(
+    index_or_queue: dict[str, Any],
+    rules: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Evaluate the publication gate for an index or review queue.
+
+    Returns a structured decision with allowed/blocked document lists and
+    diagnostics carrying the configured gate code.
+    """
+    spec = rules or load_rules()
+    gate = spec["gate"]
+    severity_rank = {name: i for i, name in enumerate(spec["severity_order"])}
+    block_rank = min((severity_rank[s] for s in gate["block_on_severity"] if s in severity_rank), default=0)
+    candidates = index_or_queue.get("documents")
+    if candidates is None:
+        candidates = index_or_queue.get("items", [])
+    if not isinstance(candidates, list):
+        raise RiskInputError("发布门禁输入缺少 documents 或 items 数组")
+
+    allowed: list[str] = []
+    blocked: list[dict[str, Any]] = []
+    for doc in candidates:
+        if not isinstance(doc, dict):
+            raise RiskInputError("门禁输入条目必须为对象")
+        path = doc.get("path")
+        if not isinstance(path, str) or not path:
+            raise RiskInputError("门禁输入条目缺少 path")
+        status = doc.get("status") or doc.get("index_status")
+        severity = doc.get("risk_severity") or doc.get("severity")
+        reasons: list[str] = []
+        if status in gate["block_on_status"]:
+            reasons.append(f"status={status}")
+        if severity_rank.get(str(severity), -1) >= block_rank:
+            reasons.append(f"severity={severity}")
+        if doc.get("review_required") is True:
+            reasons.append("review_required=true")
+        if doc.get("publication_allowed") is False:
+            reasons.append("publication_allowed=false")
+        if reasons:
+            blocked.append(
+                {
+                    "path": path,
+                    "diagnostic_code": gate["diagnostic_code"],
+                    "reasons": reasons,
+                    "index_status": spec["index_status"],
+                    "disposition": doc.get("disposition") or spec["default_disposition"],
+                }
+            )
+        else:
+            allowed.append(path)
+    return {
+        "allowed_count": len(allowed),
+        "blocked_count": len(blocked),
+        "allowed_paths": allowed,
+        "blocked": blocked,
+        "publication_allowed": len(blocked) == 0,
+        "diagnostic_code": gate["diagnostic_code"],
+        "auto_generate_promotional_copy": gate["auto_generate_promotional_copy"],
+    }
