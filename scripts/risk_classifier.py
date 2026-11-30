@@ -389,3 +389,80 @@ def check_publication_gate(
         "diagnostic_code": gate["diagnostic_code"],
         "auto_generate_promotional_copy": gate["auto_generate_promotional_copy"],
     }
+
+
+def write_json(path: Path, payload: dict[str, Any]) -> None:
+    """Atomically write UTF-8 JSON with LF endings."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+        os.replace(tmp, path)
+    except OSError as exc:
+        raise RiskInputError(f"无法写入 {path}: {exc}") from exc
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Compliance risk classification and publication gate.")
+    parser.add_argument("--version", action="version", version="xvdx risk classifier 1.0.0")
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name, help_text in (
+        ("assess", "assess a text snippet or document file"),
+        ("queue", "generate content/review-queue.json from an index"),
+        ("gate", "evaluate the publication gate on an index or review queue"),
+        ("apply", "write a risk-annotated index with archived-review statuses"),
+    ):
+        p = sub.add_parser(name, help=help_text)
+        p.add_argument("--rules", type=Path, default=DEFAULT_RULES, help="path to risk_terms.json")
+        p.add_argument("--index", type=Path, default=DEFAULT_INDEX, help="path to index.json")
+        p.add_argument("--output", type=Path, default=None, help="optional output file")
+        if name == "assess":
+            p.add_argument("--text", type=str, default=None, help="inline text to assess")
+            p.add_argument("--file", type=Path, default=None, help="file to assess")
+        if name == "queue":
+            p.add_argument("--queue-output", type=Path, default=DEFAULT_QUEUE)
+        if name == "gate":
+            p.add_argument("--strict", action="store_true", help="exit 1 when publication is blocked")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        rules = load_rules(args.rules)
+        if args.command == "assess":
+            if args.text is not None and args.file is not None:
+                raise RiskInputError("--text 与 --file 不能同时使用")
+            if args.file is not None:
+                try:
+                    text = args.file.read_text(encoding="utf-8-sig")
+                except OSError as exc:
+                    raise RiskInputError(f"无法读取 {args.file}: {exc}") from exc
+            elif args.text is not None:
+                text = args.text
+            else:
+                raise RiskInputError("必须提供 --text 或 --file")
+            result = assess_text(text, rules)
+        elif args.command == "queue":
+            result = build_review_queue(load_json(args.index), rules)
+            write_json(args.queue_output, result)
+        elif args.command == "apply":
+            result = apply_index_status(load_json(args.index), rules)
+            write_json(args.output or args.index, result)
+        else:
+            result = check_publication_gate(load_json(args.index), rules)
+    except (RiskConfigError, RiskInputError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    payload = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
+    if args.output is not None and args.command not in ("queue", "apply"):
+        write_json(args.output, result)
+    elif args.output is None:
+        sys.stdout.write(payload)
+    if args.command == "gate" and args.strict and not result["publication_allowed"]:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
